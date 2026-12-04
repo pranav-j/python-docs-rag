@@ -1,0 +1,82 @@
+# Chunking ablation: identical to config.toml except that each table is kept whole (split only at
+# max_chars, header repeated) instead of one record per row, in a separate index directory.
+#   make ingest CONFIG=configs/whole_tables.toml
+#   uv run python scripts/retrieval_ablation.py --config configs/whole_tables.toml --out reports/retrieval_whole_tables.json
+# Every model name, path, size, limit and timeout the system uses. Code reads these through
+# docrag.config.load_settings(); nothing below is repeated as a literal in the code.
+# Relative paths are resolved against the project root.
+# Point DOCRAG_CONFIG at another file to swap models or parameters without touching code.
+
+[paths]
+corpus_dir = "corpus"
+manifest = "corpus/manifest.json"
+index_dir = "index/whole_tables"                 # SQLite file with chunks, metadata and embeddings
+traces_dir = "traces"               # per-request node timings (JSON lines)
+
+[chunking]
+max_chars = 1500                    # upper bound on a chunk body (~375 tokens); blocks are never split below this
+table_rows_per_chunk = 0            # 1 = one record per table row; N > 1 = groups of N rows; 0 = whole table
+
+[embeddings]
+provider = "ollama"
+model = "nomic-embed-text"
+document_prefix = "search_document: "   # nomic-embed-text task prefixes
+query_prefix = "search_query: "
+batch_size = 32
+timeout_s = 120
+
+[embeddings.options]
+num_thread = 4
+num_gpu = 0                         # CPU only, like the target server
+
+[llm]
+provider = "ollama"
+model = "qwen2.5:3b"                # Qwen2.5-3B-Instruct, Q4_K_M
+timeout_s = 60                      # upper bound per LLM call (also capped by the request deadline)
+keep_alive = "60m"
+grade_max_tokens = 160              # output caps per task
+answer_max_tokens = 300
+verify_max_tokens = 150
+
+[llm.options]
+temperature = 0.0
+seed = 7
+num_ctx = 4096
+num_thread = 4
+num_gpu = 0                         # CPU only, like the target server
+
+[ollama]
+base_url = "http://127.0.0.1:11434"
+
+[retrieval]
+mode = "hybrid"                     # "hybrid" (dense + BM25, RRF), "dense" or "bm25"; the latter two for ablations
+bm25_k1 = 1.2
+bm25_b = 0.75
+dense_candidates = 30               # nearest neighbours taken from the vector index
+bm25_candidates = 30                # top lexical matches
+rrf_k = 60                          # reciprocal-rank-fusion constant
+top_k = 3                           # passages handed to the sufficiency grader per attempt
+
+[graph]
+max_retrieval_retries = 1           # corrective re-retrievals after an "insufficient" verdict
+max_generation_attempts = 2         # first answer + regenerations after failed verification
+on_unverified = "refuse"            # "disclose": return the answer flagged verified=false; "refuse": refuse instead
+evidence_min_recall = 0.7           # share of the grader's evidence words (beyond the question's) found in one passage
+lexical_support = 0.85              # a sentence whose new words are this much in its cited passages skips the LLM check
+llm_verify = false                  # LLM check of sentences the deterministic checks cannot accept. Off: Qwen2.5-3B
+                                    # flagged 10/10 labelled sentences (5 correct, 5 wrong) as unsupported, so it
+                                    # added latency and no information. Off = such sentences count as unsupported.
+deadline_s = 75                     # time budget per question; routers stop the run once it has passed
+recursion_limit = 25                # LangGraph backstop; the counters above end every path well before this
+
+[api]
+host = "127.0.0.1"
+port = 8000
+max_question_chars = 1000
+max_body_bytes = 65536               # requests larger than this are rejected (413) before parsing
+request_timeout_s = 90
+
+[evaluation]
+gold_min_recall = 0.8               # share of a gold quote's words a chunk must contain to count as that passage
+questions = "questions.jsonl"
+results = "results.jsonl"
