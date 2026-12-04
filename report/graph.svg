@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 246" font-family="Helvetica, Arial, sans-serif" font-size="12">
+  <!-- Same nodes and edges as docs/graph.mmd (rendered from the compiled graph); laid out by hand for print. -->
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#444"/>
+    </marker>
+    <style>
+      .n { fill: #eef1f6; stroke: #4a5568; stroke-width: 1.2; }
+      .t { fill: #b8f0c8; stroke: #2f7a46; stroke-width: 1.2; }
+      .r { fill: #f8d4d0; stroke: #a03a2f; stroke-width: 1.2; }
+      .e { stroke: #444; stroke-width: 1.2; fill: none; marker-end: url(#a); }
+      .c { stroke: #444; stroke-width: 1.2; fill: none; marker-end: url(#a); stroke-dasharray: 4 3; }
+      .l { font-size: 10.5px; fill: #222; }
+      .lb { font-size: 10.5px; fill: #222; font-style: italic; }
+      text.nm { text-anchor: middle; dominant-baseline: middle; font-weight: bold; }
+    </style>
+  </defs>
+
+  <!-- nodes: main row y=70 -->
+  <circle cx="22" cy="70" r="9" fill="#333"/><text x="22" y="92" text-anchor="middle" class="l">START</text>
+  <rect class="n" x="52" y="52" width="84" height="36" rx="6"/><text class="nm" x="94" y="70">retrieve</text>
+  <rect class="n" x="190" y="52" width="76" height="36" rx="6"/><text class="nm" x="228" y="70">grade</text>
+  <rect class="n" x="340" y="52" width="88" height="36" rx="6"/><text class="nm" x="384" y="70">generate</text>
+  <rect class="n" x="500" y="52" width="74" height="36" rx="6"/><text class="nm" x="537" y="70">verify</text>
+  <rect class="t" x="642" y="52" width="70" height="36" rx="6"/><text class="nm" x="677" y="70">finish</text>
+  <circle cx="742" cy="140" r="9" fill="#333"/><circle cx="742" cy="140" r="5" fill="#fff"/>
+  <text x="728" y="160" text-anchor="end" class="l">END</text>
+  <!-- lower row y=190 -->
+  <rect class="n" x="120" y="172" width="80" height="36" rx="6"/><text class="nm" x="160" y="190">rewrite</text>
+  <rect class="r" x="400" y="172" width="76" height="36" rx="6"/><text class="nm" x="438" y="190">refuse</text>
+  <rect class="n" x="586" y="172" width="70" height="36" rx="6"/><text class="nm" x="621" y="190">prune</text>
+
+  <!-- plain edges -->
+  <path class="e" d="M31,70 L52,70"/>
+  <path class="e" d="M136,70 L190,70"/>
+  <path class="e" d="M120,190 L94,190 L94,89"/>
+  <path class="e" d="M656,190 L677,190 L677,89"/>
+  <path class="e" d="M712,70 Q742,70 742,130"/>
+  <path class="e" d="M438,208 L438,236 L742,236 L742,150"/>
+
+  <!-- conditional edges (dashed), labelled with the router's decision -->
+  <path class="c" d="M266,70 L340,70"/><text class="lb" x="274" y="62">sufficient</text>
+  <path class="c" d="M218,88 L190,172"/><text class="lb" x="132" y="132">retry (retries &lt; max)</text>
+  <path class="c" d="M248,88 L405,172"/><text class="lb" x="298" y="110">give_up</text>
+  <path class="c" d="M428,70 L500,70"/><text class="lb" x="432" y="62">answerable</text>
+  <path class="c" d="M384,88 L425,172"/><text class="lb" x="392" y="118">declined</text>
+  <path class="c" d="M574,70 L642,70"/><text class="lb" x="582" y="62">verified</text>
+  <path class="c" d="M548,88 L600,172"/><text class="lb" x="580" y="128">partly_supported</text>
+  <path class="c" d="M520,88 L466,172"/><text class="lb" x="436" y="150">unverified</text>
+  <path class="c" d="M537,52 Q537,14 460,14 Q384,14 384,51"/><text class="lb" x="408" y="10">regenerate (attempts &lt; max)</text>
+</svg>

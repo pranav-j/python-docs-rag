@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Python docs RAG: design and evaluation</title>
+<style>
+  @page { size: A4; margin: 13mm 14mm 13mm 14mm; }
+  body { font-family: "Helvetica Neue", Helvetica, Arial, sans-serif; font-size: 8.6pt; line-height: 1.32; color: #111; margin: 0; }
+  h1 { font-size: 14pt; margin: 0 0 1mm 0; }
+  .sub { color: #444; margin: 0 0 3mm 0; }
+  h2 { font-size: 10.5pt; margin: 3.2mm 0 1.2mm 0; border-bottom: 0.6pt solid #999; padding-bottom: 0.6mm; }
+  h3 { font-size: 9pt; margin: 2.2mm 0 0.8mm 0; }
+  p { margin: 0 0 1.4mm 0; }
+  ul, ol { margin: 0 0 1.4mm 0; padding-left: 4.5mm; }
+  li { margin: 0 0 0.5mm 0; }
+  table { border-collapse: collapse; width: 100%; margin: 0.8mm 0 1.8mm 0; font-size: 7.9pt; }
+  th, td { border: 0.5pt solid #bbb; padding: 0.7mm 1.2mm; text-align: left; vertical-align: top; }
+  th { background: #eef1f5; font-weight: 600; }
+  td.n, th.n { text-align: right; white-space: nowrap; }
+  code, .mono { font-family: Menlo, Consolas, monospace; font-size: 7.6pt; }
+  pre { font-family: Menlo, Consolas, monospace; font-size: 7.1pt; background: #f6f7f9; border: 0.5pt solid #ddd;
+        padding: 1.2mm 1.6mm; margin: 0.6mm 0 1.6mm 0; white-space: pre-wrap; line-height: 1.25; }
+  figure { margin: 1mm 0 1.5mm 0; }
+  figure img { width: 100%; }
+  figcaption { font-size: 7.8pt; color: #333; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 4mm; }
+  .note { color: #444; font-size: 7.9pt; }
+  .pb { break-before: page; }
+  .keep { break-inside: avoid; }
+</style>
+</head>
+<body>
+
+<h1>Python docs RAG: design and evaluation</h1>
+<p class="sub">A LangGraph question-answering workflow over five pages of the Python 3.15.2 standard-library documentation
+(pathlib, os.path, datetime, zoneinfo, logging), served by FastAPI and run on a CPU with 4 threads and no network.
+LLM: Qwen2.5-3B-Instruct (Q4_K_M, Ollama). Embeddings: nomic-embed-text. Store: SQLite + numpy.</p>
+
+<h2>1. Architecture, and what was rejected</h2>
+<figure class="keep">
+  <img src="graph.svg" alt="The workflow graph">
+  <figcaption>The compiled graph (same nodes and edges as <code>docs/graph.mmd</code>, which is generated from the compiled
+  graph). Dashed edges are conditional and carry the router's decision. <i>give_up</i> = no retries left, or the request
+  deadline has passed; every router also checks the deadline. <i>unverified</i> goes to <i>refuse</i> under the committed
+  policy (<code>on_unverified = "refuse"</code>) and to <i>finish</i> with a written warning under <code>"disclose"</code>.</figcaption>
+</figure>
+<p><b>Ingestion</b> (<code>ingest.py</code>, run once): the five HTML pages are committed with their sha256 in a manifest and
+checked before use; a chunker that walks the Sphinx HTML structure (section 3) produces 591 chunks; each chunk's heading path
+plus text is embedded and written, with its metadata, to one SQLite file (atomic replace; the index records the embedding model
+and chunking parameters, and the service will not query an index built with another embedding model).
+<b>Query</b>: <i>retrieve</i> fuses dense and BM25 rankings; <i>grade</i> is one LLM call that judges all candidates at once and
+quotes the sentence that answers the question; <i>rewrite</i> searches again for what the grader said is missing; <i>generate</i>
+answers from the retained passages only, as JSON with passage citations; <i>verify</i> checks the citations and each sentence against the cited passages, deterministically;
+<i>prune</i> drops unsupported sentences. <b>Serving</b>: the graph is compiled once at startup; questions run one at a time,
+because one generation already uses all four cores; the shared system prompt (instructions and examples for all three LLM tasks)
+is cached by Ollama, so each call pays only for its passages and output.</p>
+
+<table class="keep">
+<tr><th style="width:27%">Rejected</th><th>Why</th></tr>
+<tr><td>Vector database (Chroma, FAISS, Qdrant)</td><td>591 vectors: exact numpy search takes 0.02 ms. One SQLite file
+  is inspectable with standard tools and replaced atomically; a database would add a dependency and nothing measurable.</td></tr>
+<tr><td>Fixed-size or recursive text splitter</td><td>Cuts the format-code table into arbitrary windows and separates signatures from their
+  parameter descriptions. The HTML already marks tables, API entries and version notes; the chunker uses them.</td></tr>
+<tr><td>Cross-encoder reranker</td><td>Hybrid retrieval already has a gold passage in the top 3 for 16/16 answerable questions; a
+  second model would cost seconds per query on CPU, and the grader already filters the candidates.</td></tr>
+<tr><td>One grading call per passage</td><td>Four LLM calls instead of one. A single call over all candidates also lets the grader
+  see that two passages together answer a question.</td></tr>
+<tr><td>LLM query rewriting</td><td>An extra LLM call. The grader's <code>missing</code> field already says what to search for.</td></tr>
+<tr><td>Trusting the grader's yes/no</td><td>A bare yes/no from a 3B model cannot be checked. Sufficiency also requires the sentence
+  the grader quotes as the answer to be found in a passage, which makes the decision auditable (section 4).</td></tr>
+<tr><td>Inline <code>[n]</code> citations in free text</td><td>The model often omitted them. Citations are a JSON field, enforced by a schema.</td></tr>
+<tr><td>An LLM verifier (as the decisive check)</td><td>Measured: the 3B model marked 10/10 labelled sentences unsupported, correct or not
+  (section 4). Verification is deterministic; the LLM stage remains in the code for a stronger model.</td></tr>
+<tr><td>A 7B model</td><td>Allowed only if it meets the latency budget on 4 cores. The 3B model already misses it (section 4), and a 7B model at
+  the same quantisation does about twice the arithmetic per token.</td></tr>
+</table>
+
+<h2>2. State, and how every path ends</h2>
+<p>One <code>TypedDict</code> (<code>docrag/graph.py</code>). Nodes return only the fields they change; <code>trace</code> is the only
+field with a reducer (append). Readers marked <i>caller</i> are returned by <code>POST /query</code> and written to <code>results.jsonl</code>.</p>
+<table>
+<tr><th style="width:14%">Field</th><th style="width:17%">Written by</th><th style="width:22%">Read by</th><th>Why it exists</th></tr>
+<tr><td><code>question</code></td><td>caller</td><td>retrieve (1st query), grade, generate, verify, rewrite</td><td>The user's text, never modified; every LLM prompt quotes it.</td></tr>
+<tr><td><code>deadline</code></td><td>caller (<code>run</code>)</td><td>every router; LLM calls; refuse</td><td>Wall-clock bound: routers stop at the next decision, and each LLM timeout is capped at the time left.</td></tr>
+<tr><td><code>queries</code></td><td>caller, rewrite</td><td>retrieve, refuse</td><td>Search history: retrieve uses the latest; the refusal lists what was searched for.</td></tr>
+<tr><td><code>candidates</code></td><td>retrieve</td><td>grade</td><td>Only the new chunks from the latest search, so a retry grades new material.</td></tr>
+<tr><td><code>retrieved</code></td><td>retrieve</td><td>retrieve (exclusion), refuse, caller</td><td>All chunks seen, in rank order: a retry excludes them; reported for hit@k; refusal names the nearest sections.</td></tr>
+<tr><td><code>retries</code></td><td>rewrite</td><td>route_after_grade, caller</td><td>Bounds the corrective loop (<code>max_retrieval_retries</code>).</td></tr>
+<tr><td><code>retained</code></td><td>grade</td><td>grade (next pool), generate, verify, caller</td><td>The passages judged relevant: the only context generation sees, and the citation space.</td></tr>
+<tr><td><code>evidence</code></td><td>grade</td><td>generate</td><td>The sentence the grader quoted, kept only if found in a passage; anchors an extractive answer.</td></tr>
+<tr><td><code>sufficient</code></td><td>grade</td><td>route_after_grade, refuse</td><td>The explicit sufficiency decision the first conditional edge routes on.</td></tr>
+<tr><td><code>missing</code></td><td>grade</td><td>rewrite, refuse</td><td>What the grader says is absent: the next query, and the "not found" part of a refusal.</td></tr>
+<tr><td><code>answerable</code></td><td>generate</td><td>route_after_generate</td><td>The generator may still decline on retained passages; that ends as a refusal, not an empty answer.</td></tr>
+<tr><td><code>answer</code></td><td>generate, prune, finish, refuse</td><td>verify, caller</td><td>Draft, then the pruned or final answer, or the refusal text.</td></tr>
+<tr><td><code>citations</code></td><td>generate, refuse (clears)</td><td>verify, caller</td><td>Chunk ids the answer cites; mapped to document + anchor URL for the caller.</td></tr>
+<tr><td><code>bad_citations</code></td><td>generate</td><td>verify</td><td>Cited passage numbers that do not exist: an answer-level verification failure.</td></tr>
+<tr><td><code>generation_attempts</code></td><td>generate</td><td>route_after_verify</td><td>Bounds regeneration (<code>max_generation_attempts</code>).</td></tr>
+<tr><td><code>verified</code></td><td>generate (resets), verify, prune</td><td>route_after_verify, finish, refuse, caller</td><td>The verification result the second conditional edge routes on; <code>null</code> if never verified.</td></tr>
+<tr><td><code>supported</code> / <code>unsupported</code></td><td>verify</td><td>route_after_verify, prune, finish</td><td>Per-sentence verdicts: decide between prune and regenerate; label pruned answers.</td></tr>
+<tr><td><code>issues</code></td><td>verify</td><td>generate (feedback), route_after_verify, finish, refuse</td><td>Why verification failed: fed back to the regeneration, disclosed or quoted in the refusal.</td></tr>
+<tr><td><code>refused</code>, <code>termination</code></td><td>finish, refuse, <code>run</code></td><td>caller</td><td>The outcome and the reason the request ended.</td></tr>
+<tr><td><code>trace</code></td><td>every node (append)</td><td>caller (API trace log, evaluation)</td><td>Per-node seconds, tokens and decisions (observability).</td></tr>
+</table>
+
+<table class="keep">
+<tr><th style="width:21%">termination</th><th>Path</th></tr>
+<tr><td><code>answered</code></td><td>grade: sufficient &rarr; generate: answerable &rarr; verify: every sentence supported &rarr; finish.</td></tr>
+<tr><td><code>answered_pruned</code></td><td>verify: some sentences supported, citations valid &rarr; prune (keeps only supported sentences, so <code>verified = true</code>) &rarr; finish.</td></tr>
+<tr><td><code>refused_no_context</code></td><td>grade: insufficient after <code>max_retrieval_retries</code> rewrites &rarr; refuse, naming the queries tried, what was missing and the nearest sections.</td></tr>
+<tr><td><code>refused_by_generator</code></td><td>The generator declines to answer from the retained passages &rarr; refuse.</td></tr>
+<tr><td><code>refused_unverified</code></td><td>No sentence supported (or citations invalid) after <code>max_generation_attempts</code> &rarr; refuse, quoting the problems.</td></tr>
+<tr><td><code>answered_unverified</code></td><td>As above under <code>on_unverified = "disclose"</code>: the answer is returned with a warning listing the problems. Not reachable in the committed config.</td></tr>
+<tr><td><code>timeout</code></td><td>A router finds the deadline passed (&rarr; refuse), or an LLM call times out (<code>run</code> ends the request with the last state).</td></tr>
+<tr><td><code>error_step_limit</code></td><td>LangGraph's recursion limit (25). Unreachable: the counters cap a run at 11 node steps and 4 LLM calls.</td></tr>
+</table>
+<p class="note">The unit tests drive every path with a scripted fake LLM, including malformed JSON, a grader that claims sufficiency
+with invented evidence, a model that never verifies, model timeouts, an expired deadline and adversarial questions, and assert a defined
+<code>termination</code> and a bounded number of steps.</p>
+
+<h2>3. Chunking and retrieval</h2>
+<p><b>Format.</b> HTML, not reStructuredText or plain text: the rendered Sphinx pages mark API entries (<code>dl.py</code> with signature
+and id), tables, footnotes, version notes and heading anchors, which are exactly the structures that must not be cut. Each chunk carries
+document, release, section path, the anchor it can be cited by, a URL with that anchor, its kind (api / table / prose), and the
+versions mentioned in "Added / Changed / Deprecated in version" notes.</p>
+<ul>
+<li><b>Function entries</b>: one chunk per entry: signature, full description, parameters and version notes together; class members become
+their own entries; an entry longer than <code>max_chars</code> (1500) is split at lines, then sentences, with the signature repeated.</li>
+<li><b>Tables</b>: one record per row, each cell prefixed by its column header, with the table's caption and the referenced footnotes resolved
+into the row, so a row is meaningful alone. A footnote-reference id is never used as the citation anchor.</li>
+<li><b>Prose</b>: paragraphs and code blocks packed up to <code>max_chars</code> within a section; label-only fragments are dropped.</li>
+</ul>
+<div class="two keep">
+<div><b>Table row</b> <span class="mono">datetime::strftime-and-strptime-format-codes::row::%V</span>
+<pre>Table context: The following is a list of all the format codes that the 2011 C standard requires, and these work on all supported platforms.
+Directive: %V | Meaning: ISO 8601 week as a decimal number with Monday as the first day of the week. Week 01 is the week containing Jan 4. | Example: 01, 02, …, 53 | Notes: (8), (9)</pre></div>
+<div><b>Function entry</b> <span class="mono">pathlib::pathlib.Path.copy</span>, versions ["3.14"]
+<pre>Path.copy(target, *, follow_symlinks=True, preserve_metadata=False)
+Copy this file or directory tree to the given target, and return a new Path instance pointing to target.
+If the source is a file, the target will be replaced if it is an existing file. […]
+If preserve_metadata is false (the default), only directory structures and file data are guaranteed to be copied. […]
+Added in version 3.14.</pre></div>
+</div>
+<p><b>Retrieval.</b> Dense: cosine similarity of nomic-embed-text vectors (with its <code>search_query:</code> / <code>search_document:</code>
+prefixes). Sparse: BM25 over a tokenizer that keeps format codes case-sensitive (<code>%V</code> &ne; <code>%v</code>) and splits
+<code>snake_case</code> / <code>camelCase</code> names. The two top-30 lists are fused with reciprocal rank fusion (k = 60), which needs no
+score calibration; the top <code>top_k</code> go to the grader. A retry excludes chunks already retrieved.</p>
+<p><b>Measured</b> (<code>scripts/retrieval_ablation.py</code>, 16 answerable questions, retrieval only; gold matching as in section 5):</p>
+<table class="keep">
+<tr><th>Retrieval, chunking</th><th class="n">chunks</th><th class="n">hit@1</th><th class="n">hit@2</th><th class="n">hit@3</th><th class="n">table rows hit@1</th><th class="n">multi-doc: all gold in top 10</th></tr>
+<tr><td><b>Hybrid, one record per table row (committed)</b></td><td class="n">591</td><td class="n"><b>13/16</b></td><td class="n">14/16</td><td class="n">16/16</td><td class="n"><b>3/4</b></td><td class="n">0/2</td></tr>
+<tr><td>Dense only, row records</td><td class="n">591</td><td class="n">11/16</td><td class="n">15/16</td><td class="n">16/16</td><td class="n">2/4</td><td class="n">0/2</td></tr>
+<tr><td>BM25 only, row records</td><td class="n">591</td><td class="n">11/16</td><td class="n">13/16</td><td class="n">16/16</td><td class="n">2/4</td><td class="n">1/2</td></tr>
+<tr><td>Hybrid, whole tables (split only at 1500 chars)</td><td class="n">466</td><td class="n">11/16</td><td class="n">13/16</td><td class="n">16/16</td><td class="n">1/4</td><td class="n">0/2</td></tr>
+<tr><td>Dense only, whole tables</td><td class="n">466</td><td class="n">9/16</td><td class="n">12/16</td><td class="n">15/16</td><td class="n">0/4</td><td class="n">0/2</td></tr>
+</table>
+<p>Row records are what make table questions retrievable: a whole-table chunk holds a dozen or more rows, so one row's meaning is diluted in its
+embedding and its BM25 score is normalised by every other row's text. Hybrid beats either retriever alone at k = 1, and every configuration with row records reaches
+16/16 by k = 3, which is why <code>top_k</code> is 3 (it was 4 in the first evaluation run; section 4). What no configuration does is put
+<i>both</i> passages of a multi-document question in the top 10: each question is embedded as one vector that lands near one document.</p>
+
+<h2>4. Grading, recovery, refusal and verification</h2>
+<p><b>Grading (sufficiency).</b> One LLM call sees the new candidates plus anything retained earlier and returns JSON:
+<code>evidence</code> (a sentence copied from the passages that answers the question), <code>relevant</code> (passage numbers),
+<code>answered</code>, and <code>missing</code> (search keywords for what is absent). The decision written to state is
+<code>sufficient = answered AND the evidence is found in a passage</code>: after stripping a copied passage label and ignoring words the
+evidence shares with the question, at least 70 % of its remaining words must occur in one passage. The passage holding the evidence is
+always retained. A grader that claims sufficiency on the strength of its own knowledge therefore fails the check (tested).</p>
+<p><b>Recovery.</b> When the context is insufficient and a retry is left, <i>rewrite</i> searches again with the grader's
+<code>missing</code> keywords (no extra LLM call), retrieving <code>top_k</code> chunks not seen before; the next grade judges them together
+with what was retained. One retry (<code>max_retrieval_retries = 1</code>): each retry costs a full grading call
+(17 s), and the budget cannot absorb two.</p>
+<p><b>Refusal.</b> No LLM call: the text names the release and documents searched, every query tried, what the grader said was missing,
+and the nearest sections retrieved, e.g. <i>"The documentation I hold (Python 3.15.2: pathlib, os.path, datetime, zoneinfo, logging) does
+not cover this. I searched for "…" and was still missing: RotatingFileHandler. The closest sections were: …"</i>.</p>
+<p><b>Generation.</b> Only the retained passages, renumbered, plus the grader's evidence sentence as an anchor; JSON output
+<code>{answerable, answer, citations}</code>, instructed to keep to the passages' wording and to include an "Added / Changed in" version
+when the passage has one. A regeneration also receives the verifier's list of problems.</p>
+<p><b>Verification</b> is deterministic in the committed configuration. (1) The answer cites at least one passage and every citation
+exists. Then, per sentence: (2) every code name (dotted names, calls, <code>%</code>-directives, <code>snake_case</code> arguments) appears in
+the cited passages or the question, which catches invented APIs, the most damaging error in documentation answers; (3) a negation the
+question did not ask about must match a negated sentence in the cited passages; (4) at least 85 % of the sentence's content words
+(stemmed; excluding the question's words and answer-framing words such as "should" or "set") occur in the cited passages. If some sentences
+pass and the citations are valid, the others are pruned and the answer is <code>verified</code>; if none pass, the answer is regenerated
+once with the problems listed, then refused (<code>on_unverified = "refuse"</code>).</p>
+<p><b>The LLM verifier was built and switched off.</b> A fifth step sends sentences that fail (4) to the LLM. On ten labelled sentences from
+the development runs (five correct, five wrong), Qwen2.5-3B marked <b>all ten</b> unsupported, and nine of ten after re-ordering its worked
+example: no discrimination, 2&ndash;3 s per call. Since it only ever saw sentences that step (4) had already failed, switching it off
+(<code>llm_verify = false</code>: such sentences count as unsupported) changes no decision and removes its latency. The deterministic steps
+score 8/10 on the same sentences, but that is in-sample: the framing words and the negation rule were written after looking at them.
+Overlap still cannot see a wrong relation between correct words ("recommended <i>because</i> &hellip;"); section 5 shows the cost.</p>
+<p><b>Deadline.</b> Every router compares the clock with <code>deadline_s</code> (75 s) and each LLM call's timeout is capped at the time
+left, so a slow request ends as <code>timeout</code> with an explanation, inside the API's own 90 s limit.</p>
+<h3>What each decision costs</h3>
+<p>Final CPU run (20 questions, 4 threads, no GPU). Token counts include the 858-token system prompt, which Ollama serves from its
+prefix cache (0.2 s instead of about 15 s), so a grading call reads about 520 new tokens.</p>
+<table class="keep">
+<tr><th>Node</th><th class="n">runs</th><th class="n">median s</th><th class="n">p95 s</th><th class="n">prompt tokens (median)</th><th class="n">output tokens (median)</th></tr>
+<tr><td>retrieve (embed query, BM25, fuse)</td><td class="n">24</td><td class="n">0.22</td><td class="n">0.38</td><td class="n">&ndash;</td><td class="n">&ndash;</td></tr>
+<tr><td>grade (LLM)</td><td class="n">24</td><td class="n"><b>16.8</b></td><td class="n">33.8</td><td class="n">1378</td><td class="n">48</td></tr>
+<tr><td>rewrite, verify, prune, finish, refuse (no LLM)</td><td class="n">46</td><td class="n">0.00</td><td class="n">0.00</td><td class="n">&ndash;</td><td class="n">&ndash;</td></tr>
+<tr><td>generate (LLM)</td><td class="n">21</td><td class="n">7.9</td><td class="n">15.7</td><td class="n">1196</td><td class="n">58</td></tr>
+</table>
+<p>Paths taken: 10 &times; retrieve&rarr;grade&rarr;generate&rarr;verify&rarr;finish (2 LLM calls); 4 &times; with one rewrite then refusal
+(2 calls); 4 &times; regenerated then refused and 1 &times; regenerated then answered (3 calls); 1 &times; pruned. Recovery and regeneration
+each cost one more LLM call (about 17 s and 8 s); refusal and verification cost nothing.</p>
+<table class="keep">
+<tr><th>Run (CPU: MacBook Air M4, 4 threads, no GPU)</th><th class="n">median s</th><th class="n">p95 s</th><th class="n">unanswerable refused</th><th class="n">answerable wrongly refused</th></tr>
+<tr><td>1. <code>top_k</code> 4, LLM verifier</td><td class="n">36.4</td><td class="n">52.4</td><td class="n">4/4</td><td class="n">4/16</td></tr>
+<tr><td>2. <code>top_k</code> 3, stemmed overlap</td><td class="n">27.4</td><td class="n">55.7</td><td class="n">4/4</td><td class="n">3/16</td></tr>
+<tr><td><b>3. Committed: deterministic verifier, negation check</b></td><td class="n"><b>26.7</b></td><td class="n"><b>56.7</b></td><td class="n">4/4</td><td class="n">4/16</td></tr>
+<tr><td>Committed config on the same laptop's GPU (Metal), for comparison</td><td class="n">5.6</td><td class="n">13.5</td><td class="n">4/4</td><td class="n">4/16</td></tr>
+</table>
+<p><b>The 20 s median is not met on this machine</b> (26.7 s). Grading alone takes 17 s. The laptop is also a poor stand-in for a server:
+a single cool grading call ran at 57 prompt tokens/s and 21 output tokens/s, but over a 10-minute run the fanless M4 throttled and shared
+its four performance cores with the desktop, and the evaluation's calls ran at 30&ndash;35 and 13&ndash;15 tokens/s. At the cool rates the same
+token counts give about 9 s for grading and 3&ndash;6 s for generation, roughly 15 s per answer: an estimate, not a measurement.</p>
+
+<h2>5. Evaluation</h2>
+<p><b>Set-up.</b> 20 questions (9 single-passage, 4 table, 2 multi-document, 1 version-dependent, 4 unanswerable), written with gold
+passages and committed before any workflow code (see the git history). <code>results.jsonl</code> is the committed configuration's CPU run.
+The same questions were also the development set: the changes between runs 1 and 3 were made after reading run 1's failures, so these
+numbers are optimistic, and your own questions through <code>/query</code> are the real test.</p>
+<p><b>Gold matching.</b> A chunk matches a gold passage when it is from the same document, lies inside the gold section (the section id is
+the chunk's anchor or one of its enclosing section/entry ids), and contains at least 80 % of the gold quote's distinct words (Unicode and
+quote marks normalised). Chunk boundaries never coincide with quotes, so exact span matching is impossible; the section condition stops a
+generic quote from matching an unrelated entry. All 24 gold quotes fall inside a single chunk. hit@k is reported at k = 3 (the first
+retrieval); "retrieved" also counts a retry's chunks.</p>
+<table class="keep">
+<tr><th>Category</th><th class="n">n</th><th class="n">hit@3 in retrieved</th><th class="n">hit in retained</th><th class="n">all gold retained</th><th class="n">cites a gold passage</th><th class="n">refused</th></tr>
+<tr><td>single_passage</td><td class="n">9</td><td class="n">9/9</td><td class="n">9/9</td><td class="n">8/9</td><td class="n">6/9</td><td class="n">3/9</td></tr>
+<tr><td>table_lookup</td><td class="n">4</td><td class="n">4/4</td><td class="n">4/4</td><td class="n">4/4</td><td class="n">4/4</td><td class="n">0/4</td></tr>
+<tr><td>multi_document</td><td class="n">2</td><td class="n">2/2 (all gold: 0/2)</td><td class="n">0/2</td><td class="n">0/2</td><td class="n">0/2</td><td class="n">1/2</td></tr>
+<tr><td>version_dependent</td><td class="n">1</td><td class="n">1/1</td><td class="n">1/1</td><td class="n">1/1</td><td class="n">1/1</td><td class="n">0/1</td></tr>
+<tr><td>unanswerable</td><td class="n">4</td><td class="n">&ndash;</td><td class="n">&ndash;</td><td class="n">&ndash;</td><td class="n">&ndash;</td><td class="n"><b>4/4</b></td></tr>
+</table>
+<p><b>Refusals.</b> Unanswerable refused: <b>4/4</b>, all <code>refused_no_context</code> after one rewrite, each naming what was missing
+(e.g. "RotatingFileHandler"). Answerable wrongly refused: <b>4/16</b> (q04, q07, q08, q15), all <code>refused_unverified</code>. In q07, q08 and q15
+the drafts were wrong and verification stopped them; in q04 the first draft failed the overlap check and the second cited a passage that
+does not exist. The system prefers refusing to answering wrongly; these four are the cost.</p>
+<p><b>Manual groundedness pass</b> over the 12 delivered answers, each read against its cited passage and the gold answer: <b>7 correct</b>
+(q03, q05, q09&ndash;q13); <b>3 correct but incomplete</b> (q02 omits the 3.15 <code>parent_mode</code>; q14 gives only the pathlib half;
+q16 gives the 1984 work-around but never says that the call raises <code>ValueError</code>); <b>2 misleading</b>: q01 names
+<code>Path.copy_into</code>, the neighbouring entry, instead of <code>Path.copy</code> (pruning did remove its wrong claim that metadata is
+kept by default), and q06 (below). 11 of the 12 cite a gold passage. Each answer can be checked against its citation, but passing verification does not make it correct (q06).</p>
+
+<h3>Three traced failures</h3>
+<p><b>q15, multi-document; grading.</b> "Can I use <code>datetime.timezone</code> for Europe/London?" Retrieval ranked the zoneinfo gold
+passage first (DST handled "with no further intervention"); the datetime gold passage ("cannot be used &hellip; where different offsets are
+used") was not in the top 3. The grader (34 s) retained only a tangential datetime sentence, "there are no ambiguities when using timezone,
+or any other fixed-offset tzinfo subclass", quoted it as evidence (found verbatim, so <code>sufficient = true</code>) and dropped the zoneinfo
+passage. Both drafts failed verification; the second concluded that London "doesn't switch to daylight saving time", which the negation
+check rejected, and the request ended <code>refused_unverified</code> after 59 s. <i>Root cause:</i> the evidence check proves a quote exists, not that it answers the question, and one
+query vector cannot reach two documents. <i>Fix:</i> decompose multi-part questions into one query per named API and require evidence for each.</p>
+<p><b>q08, single passage; grading misleads generation.</b> "Why does my second <code>basicConfig()</code> call have no effect, and how do I
+reconfigure?" The entry's "does nothing if the root logger already has handlers configured, unless &hellip; force" sentence was retrieved
+and retained (the separate <code>force</code> row record was not). The grader quoted "Changed in version 3.8: The force argument was added." as
+its evidence; the generator, told that this sentence answers the question, wrote "has no effect <i>because</i> the force argument was added in
+version 3.8"; its overlap was below the 85 % threshold, so it was regenerated with the problem listed, failed again, and was refused
+after 47 s.
+<i>Root cause:</i> the evidence anchor makes answers extractive (good) but propagates a poorly chosen sentence. <i>Fix:</i> reject
+version-note-only evidence for "why/how" questions, or pass the grader's evidence as a hint rather than as the answer.</p>
+<p><b>q06, single passage; verification blind spot.</b> "What is the recommended way to get the current UTC time?" The answer starts
+correctly (<code>datetime.now(timezone.utc)</code>) and continues "as it is treated as a local time by many datetime methods", which is what
+the passage says of <i>naive</i> datetimes. The grader had already produced this sentence as "evidence" (all its words are in the passage, so
+the 70 % check accepted it), the generator copied it, and verification accepted it at 100 % overlap: <code>answered</code>,
+<code>verified = true</code>, wrong. <i>Root cause:</i> word overlap cannot see who does what to whom. <i>Fix:</i> an entailment check
+(a small NLI cross-encoder, or a larger LLM where hardware allows), measured on a labelled sentence set before it is trusted.</p>
+
+<h2>6. Cost of running locally, and what would change</h2>
+<p><b>Cost.</b> 26.7 s median and 56.7 s p95 per question on 4 CPU threads; 2.8 GB of RAM for the two models (2.4 GB Qwen with a 4096-token
+context, 0.4 GB nomic); 2.2 GB of model downloads; 81 s to ingest; <code>/documents</code> answers 3 s after a cold start. One question at a
+time: a second concurrent question waits for the first. Verified offline: the service, ingestion and evaluation run inside a macOS sandbox
+that denies all outbound network except <code>localhost</code>.</p>
+<p><b>What was cut to get close</b> (36.4 &rarr; 26.7 s median over runs 1&ndash;3): four passages to three per grading call; one
+grading call over all passages rather than one per passage; the grader's own keywords instead of an LLM query rewrite; no reranker; no LLM
+verification; one retry and one regeneration; and the shared system prompt laid out for Ollama's prefix cache, which alone saves about 15 s
+per call.</p>
+<p><b>With a GPU.</b> The committed configuration on the laptop's GPU: 5.6 s median, 13.5 s p95, same refusal counts. That headroom would buy,
+in order: a 7B model for grading and generation (every traced failure starts with a 3B judgement), a cross-encoder reranker over a wider
+top-k, and an entailment-capable verifier re-measured on labelled sentences before it is trusted.
+Note that 3B outputs are not bit-stable across back-ends: at temperature 0 with a fixed seed, q07 and q10 changed outcome between CPU and GPU.</p>
+<p><b>With two more weeks.</b> (1) A held-out set of about 100 questions with a dev/test split, so that tuning and reporting use different
+questions. (2) Multi-document questions: decomposition into per-API sub-queries, with evidence required for each. (3) A labelled set of
+answer sentences to measure the verifier's precision and recall, and an NLI model checked against it. (4) Version-aware retrieval using the
+<code>versions</code> already stored on each chunk ("since 3.14" questions). (5) Streaming responses and an answer cache, so repeated
+questions cost nothing.</p>
+
+
+</body>
+</html>
