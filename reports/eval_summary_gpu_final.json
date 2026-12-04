@@ -1,0 +1,71 @@
+{
+  "k_first_attempt": 3,
+  "per_category": {
+    "single_passage": {
+      "n": 9,
+      "hit_first_attempt": 9,
+      "hit_retrieved": 9,
+      "hit_retained": 9,
+      "all_gold_retained": 8,
+      "cited_gold": 7,
+      "refused": 2,
+      "verified": 7
+    },
+    "table_lookup": {
+      "n": 4,
+      "hit_first_attempt": 4,
+      "hit_retrieved": 4,
+      "hit_retained": 4,
+      "all_gold_retained": 4,
+      "cited_gold": 3,
+      "refused": 1,
+      "verified": 3
+    },
+    "multi_document": {
+      "n": 2,
+      "hit_first_attempt": 2,
+      "hit_retrieved": 2,
+      "hit_retained": 0,
+      "all_gold_retained": 0,
+      "cited_gold": 0,
+      "refused": 1,
+      "verified": 1
+    },
+    "version_dependent": {
+      "n": 1,
+      "hit_first_attempt": 1,
+      "hit_retrieved": 1,
+      "hit_retained": 1,
+      "all_gold_retained": 1,
+      "cited_gold": 1,
+      "refused": 0,
+      "verified": 1
+    },
+    "unanswerable": {
+      "n": 4,
+      "refused": 4,
+      "verified": 0
+    }
+  },
+  "unanswerable_refused": "4/4",
+  "answerable_wrongly_refused": "4/16",
+  "terminations": {
+    "answered": 10,
+    "answered_pruned": 2,
+    "refused_unverified": 4,
+    "refused_no_context": 4
+  },
+  "latency_s": {
+    "median": 5.59,
+    "p95": 13.45,
+    "max": 13.56
+  },
+  "llm": {
+    "model": "qwen2.5:3b",
+    "options": {
+      "temperature": 0.0,
+      "seed": 7,
+      "num_ctx": 4096
+    }
+  }
+}

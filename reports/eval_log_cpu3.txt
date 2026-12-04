@@ -1,0 +1,35 @@
+q01 single_passage    answered_pruned      verified=True  retries=0   18.4s
+q02 single_passage    answered             verified=True  retries=0   21.1s
+q03 single_passage    answered_pruned      verified=True  retries=0   21.0s
+q04 single_passage    refused_unverified   verified=False retries=0   24.4s
+q05 single_passage    answered             verified=True  retries=0   25.5s
+q06 single_passage    answered             verified=True  retries=0   35.2s
+q07 single_passage    answered             verified=True  retries=0   32.0s
+q08 single_passage    answered_pruned      verified=True  retries=0   37.2s
+q09 single_passage    answered             verified=True  retries=0   26.6s
+q10 table_lookup      refused_unverified   verified=False retries=0   41.2s
+q11 table_lookup      answered             verified=True  retries=0   21.7s
+q12 table_lookup      answered             verified=True  retries=0   48.2s
+q13 table_lookup      answered             verified=True  retries=0   25.7s
+q14 multi_document    answered_pruned      verified=True  retries=0   28.2s
+q15 multi_document    refused_unverified   verified=False retries=0   65.4s
+q16 version_dependent answered             verified=True  retries=0   55.7s
+q17 unanswerable      refused_no_context   verified=None  retries=1   43.1s
+q18 unanswerable      refused_no_context   verified=None  retries=1   30.3s
+q19 unanswerable      refused_no_context   verified=None  retries=1   24.2s
+q20 unanswerable      refused_no_context   verified=None  retries=1   21.1s
+{
+ "unanswerable_refused": "4/4",
+ "answerable_wrongly_refused": "3/16",
+ "terminations": {
+  "answered_pruned": 4,
+  "answered": 9,
+  "refused_unverified": 3,
+  "refused_no_context": 4
+ },
+ "latency_s": {
+  "median": 27.4,
+  "p95": 55.66,
+  "max": 65.41
+ }
+}

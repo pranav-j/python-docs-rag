@@ -1,0 +1,68 @@
+{
+  "requests": 20,
+  "llm_calls_per_request": {
+    "median": 2.0,
+    "max": 5,
+    "distribution": {
+      "2": 12,
+      "3": 4,
+      "4": 2,
+      "5": 2
+    }
+  },
+  "nodes": {
+    "retrieve": {
+      "runs": 24,
+      "seconds_median": 0.2,
+      "seconds_p95": 0.37
+    },
+    "grade": {
+      "runs": 24,
+      "seconds_median": 16.53,
+      "seconds_p95": 33.28,
+      "prompt_tokens_median": 1377.5,
+      "output_tokens_median": 48.0
+    },
+    "generate": {
+      "runs": 20,
+      "seconds_median": 8.13,
+      "seconds_p95": 18.43,
+      "prompt_tokens_median": 1186.5,
+      "output_tokens_median": 57.5
+    },
+    "verify": {
+      "runs": 20,
+      "seconds_median": 0.56,
+      "seconds_p95": 3.31,
+      "prompt_tokens_median": 1187.0,
+      "output_tokens_median": 7.0
+    },
+    "prune": {
+      "runs": 4,
+      "seconds_median": 0.0,
+      "seconds_p95": 0.0
+    },
+    "finish": {
+      "runs": 13,
+      "seconds_median": 0.0,
+      "seconds_p95": 0.0
+    },
+    "refuse": {
+      "runs": 7,
+      "seconds_median": 0.0,
+      "seconds_p95": 0.0
+    },
+    "rewrite": {
+      "runs": 4,
+      "seconds_median": 0.0,
+      "seconds_p95": 0.0
+    }
+  },
+  "paths": {
+    "retrieve > grade > generate > verify > finish": 8,
+    "retrieve > grade > generate > verify > prune > finish": 4,
+    "retrieve > grade > rewrite > retrieve > grade > refuse": 4,
+    "retrieve > grade > generate > verify > generate > verify > refuse": 3,
+    "retrieve > grade > generate > verify > generate > verify > finish": 1
+  }
+}
