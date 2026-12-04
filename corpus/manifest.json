@@ -1,0 +1,47 @@
+[
+  {
+    "doc": "pathlib",
+    "file": "pathlib.html",
+    "url": "https://docs.python.org/3.15/library/pathlib.html",
+    "release": "3.15.2",
+    "fetched_utc": "2026-12-04T08:33:22Z",
+    "sha256": "32911d1d2e88b8df5914f7b2bc9ed751a27aea1985b45118b2600af423ba5819",
+    "bytes": 271233
+  },
+  {
+    "doc": "os.path",
+    "file": "os.path.html",
+    "url": "https://docs.python.org/3.15/library/os.path.html",
+    "release": "3.15.2",
+    "fetched_utc": "2026-12-04T08:33:42Z",
+    "sha256": "260377840c66b81df3dc2155bef95ae2b8be1a4307990567c1991dba71e9318f",
+    "bytes": 90223
+  },
+  {
+    "doc": "datetime",
+    "file": "datetime.html",
+    "url": "https://docs.python.org/3.15/library/datetime.html",
+    "release": "3.15.2",
+    "fetched_utc": "2026-12-04T08:33:44Z",
+    "sha256": "2ea6108f742cd3cd9f8dc275f749140f025605762938a280f1492472a40afdf3",
+    "bytes": 430217
+  },
+  {
+    "doc": "zoneinfo",
+    "file": "zoneinfo.html",
+    "url": "https://docs.python.org/3.15/library/zoneinfo.html",
+    "release": "3.15.2",
+    "fetched_utc": "2026-12-04T08:33:46Z",
+    "sha256": "90aa90609b171b91635dbf97ea16ad510cd74bb0d3db769bd03f9463ffff2845",
+    "bytes": 64293
+  },
+  {
+    "doc": "logging",
+    "file": "logging.html",
+    "url": "https://docs.python.org/3.15/library/logging.html",
+    "release": "3.15.2",
+    "fetched_utc": "2026-12-04T08:33:47Z",
+    "sha256": "2cb9cfd80ccafe3ce0bad864965b2f87000fc6f46e20b78e32a77608d7c453c9",
+    "bytes": 193173
+  }
+]
