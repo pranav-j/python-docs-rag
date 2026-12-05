@@ -155,6 +155,24 @@ switches models; a new backend is one class registered under a `provider` name. 
 model requires `make ingest` again; until then the service answers `503` and names the mismatch, rather than
 searching an index built with a different embedding model.
 
+## Time spent
+
+About 8 hours in total, including the time spent directing and reviewing the AI assistant's work:
+
+| Phase | Hours |
+|---|---|
+| Corpus choice and download; the 20 questions with gold passages, committed first | 1.0 |
+| Chunking, ingestion and retrieval, with the retrieval ablation | 1.5 |
+| The LangGraph workflow: state, grading, recovery, refusal and verification | 2.0 |
+| FastAPI service and the offline check | 0.5 |
+| Unit tests | 0.5 |
+| Evaluation runs, latency measurement and the changes between runs | 1.5 |
+| Report, README and graph rendering | 1.0 |
+| **Total** | **8.0** |
+
+The workflow took the most time, mainly the sufficiency check and the verifier: the LLM verifier was built, measured
+and switched off (report, section 4).
+
 ## Use of AI assistants
 
 This project was built with **Claude Code** (Anthropic, model Claude Opus 5.5) as a pair programmer. It wrote
